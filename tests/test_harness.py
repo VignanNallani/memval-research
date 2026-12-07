@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from memval.eval.harness import (
     EvaluationIntegrityError,
+    _write_json_no_overwrite,
     compute_file_sha256,
     compute_metrics,
     evaluate_system,
@@ -567,3 +568,102 @@ def test_default_prefix_is_collision_resistant_and_explicit_prefix_preserved(tmp
     run_harness([ds_path], ["C"], out_dir=out_dir, prefix="explicit_tag_v1")
     assert (out_dir / "explicit_tag_v1_ds_system_c_validator.json").exists()
     assert (out_dir / "explicit_tag_v1_summary.json").exists()
+
+
+def test_evaluate_system_separates_mixed_validation_and_execution_failures() -> None:
+    class MixedFailureSystem:
+        name = "mixed_fail_sys"
+
+        def predict(self, case: Case) -> Prediction:
+            if case.id == "c2":
+                # Triggers validation_failed (out-of-range target index)
+                return Prediction(
+                    case_id="c2",
+                    system_name=self.name,
+                    label="update",
+                    action="REPLACE",
+                    target_memory_index=9,
+                    reasoning="OOB target",
+                )
+            if case.id == "c3":
+                # Triggers execution_failed
+                raise RuntimeError("upstream connection reset")
+            return _make_pred(case.id, case.label)
+
+    cases = [
+        _make_case("c1", "duplicate"),
+        _make_case("c2", "update"),
+        _make_case("c3", "contradiction"),
+        _make_case("c4", "unrelated"),
+    ]
+    res = evaluate_system(MixedFailureSystem(), cases, dataset_name="mixed_fail_ds")
+
+    assert res["status"] == "incomplete"
+    assert res["evaluation_complete"] is False
+    assert res["metrics"] is None
+    assert res["total_cases"] == 4
+    assert res["valid_cases"] == 2
+    assert res["failure_count"] == 2
+    assert res["validation_failure_count"] == 1
+    assert res["execution_failure_count"] == 1
+
+    assert [r["case_id"] for r in res["failures"]] == ["c2", "c3"]
+    assert [r["case_id"] for r in res["validation_failures"]] == ["c2"]
+    assert res["validation_failures"][0]["status"] == "validation_failed"
+    assert [r["case_id"] for r in res["execution_failures"]] == ["c3"]
+    assert res["execution_failures"][0]["status"] == "execution_failed"
+
+    meta = res["metadata"]
+    assert meta["failure_count"] == 2
+    assert meta["validation_failure_count"] == 1
+    assert meta["execution_failure_count"] == 1
+    assert meta["status"] == "incomplete"
+    assert meta["evaluation_complete"] is False
+
+    # Valid cases remain preserved
+    assert res["predictions"][0]["status"] == "ok" and res["predictions"][0]["label"] == "duplicate"
+    assert res["predictions"][3]["status"] == "ok" and res["predictions"][3]["label"] == "unrelated"
+
+
+def test_write_json_no_overwrite_posix_propagates_errors_and_cleans_temp(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import memval.eval.harness as harness_mod
+
+    target = tmp_path / "artifact.json"
+    target.write_text('{"existing": true}', encoding="utf-8")
+
+    # Existing target raises FileExistsError and leaves no temp files
+    with pytest.raises(FileExistsError, match="Refusing to overwrite"):
+        _write_json_no_overwrite(target, {"new": 1})
+    assert target.read_text(encoding="utf-8") == '{"existing": true}'
+    assert list(tmp_path.glob("*.tmp")) == []
+
+    # Simulate POSIX where os.link raises PermissionError -> must propagate without os.replace()
+    fresh_target = tmp_path / "fresh.json"
+
+    def fail_link(_src, _dst):
+        raise PermissionError("hard links disabled")
+
+    def forbid_replace(_src, _dst):
+        raise AssertionError("os.replace must never be called on POSIX")
+
+    monkeypatch.setattr(harness_mod.sys, "platform", "linux")
+    monkeypatch.setattr(harness_mod.os, "link", fail_link)
+    monkeypatch.setattr(harness_mod.os, "replace", forbid_replace)
+
+    with pytest.raises(PermissionError, match="hard links disabled"):
+        _write_json_no_overwrite(fresh_target, {"ok": True})
+    assert not fresh_target.exists()
+    assert list(tmp_path.glob("*.tmp")) == []
+
+    # Simulate race condition where os.link raises FileExistsError
+    def race_link(_src, _dst):
+        raise FileExistsError("target appeared concurrently")
+
+    monkeypatch.setattr(harness_mod.os, "link", race_link)
+    with pytest.raises(FileExistsError, match="target appeared concurrently"):
+        _write_json_no_overwrite(fresh_target, {"ok": True})
+    assert not fresh_target.exists()
+    assert list(tmp_path.glob("*.tmp")) == []

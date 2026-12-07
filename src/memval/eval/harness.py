@@ -376,9 +376,23 @@ def evaluate_system(
         predictions.append(pred)
 
     failures = [p for p in predictions if p.status != "ok" or p.label is None or p.action is None]
-    validation_failure_count = sum(1 for p in failures if p.status == "validation_failed")
-    execution_failure_count = sum(1 for p in failures if p.status == "execution_failed")
-    other_failure_count = len(failures) - validation_failure_count - execution_failure_count
+    failure_records = [
+        {
+            "case_id": p.case_id,
+            "status": p.status,
+            "error": p.error,
+            "raw_response": p.raw_response,
+        }
+        for p in failures
+    ]
+    validation_failure_records = [
+        r for r in failure_records if r["status"] == "validation_failed"
+    ]
+    execution_failure_records = [
+        r for r in failure_records if r["status"] == "execution_failed"
+    ]
+    validation_failure_count = len(validation_failure_records)
+    execution_failure_count = len(execution_failure_records)
 
     status = "incomplete" if failures else "complete"
     metadata = _build_metadata(
@@ -388,20 +402,11 @@ def evaluate_system(
         dataset_path=dataset_path,
         mode_info=mode_info,
         status=status,
-        validation_failure_count=validation_failure_count + other_failure_count,
+        validation_failure_count=validation_failure_count,
         execution_failure_count=execution_failure_count,
     )
 
     if failures:
-        failure_records = [
-            {
-                "case_id": p.case_id,
-                "status": p.status,
-                "error": p.error,
-                "raw_response": p.raw_response,
-            }
-            for p in failures
-        ]
         result = {
             "dataset": dataset_name,
             "system": system_name,
@@ -411,11 +416,12 @@ def evaluate_system(
             "is_gold_standard": metadata["is_gold_standard"],
             "total_cases": len(cases),
             "valid_cases": len(cases) - len(failures),
-            "validation_failure_count": validation_failure_count + other_failure_count,
+            "validation_failure_count": validation_failure_count,
             "execution_failure_count": execution_failure_count,
-            "failure_count": len(failures),
+            "failure_count": len(failure_records),
             "failures": failure_records,
-            "validation_failures": failure_records,
+            "validation_failures": validation_failure_records,
+            "execution_failures": execution_failure_records,
             "verified_cases": metadata["verified_cases"],
             "unverified_cases": metadata["unverified_cases"],
             "mock_dataset_cases": metadata["mock_dataset_cases"],
@@ -447,6 +453,7 @@ def evaluate_system(
         "failure_count": 0,
         "failures": [],
         "validation_failures": [],
+        "execution_failures": [],
         "verified_cases": metadata["verified_cases"],
         "unverified_cases": metadata["unverified_cases"],
         "mock_dataset_cases": metadata["mock_dataset_cases"],
@@ -513,9 +520,11 @@ def _write_json_no_overwrite(path: Path, payload: Any) -> None:
     """Write JSON to a staged temp file, fsync, and commit atomically without overwriting.
 
     Serializes the payload before creating any file, writes and fsyncs to a same-directory
-    temporary file so partial output never appears at `path`, and commits via `os.link`
-    (falling back to `os.rename` on Windows if hard-linking is disallowed by OS policy),
-    preserving no-overwrite guarantees by raising `FileExistsError` if `path` exists.
+    temporary file so partial output never appears at `path`, and commits via `os.link`.
+    On POSIX, any `os.link` failure (including `FileExistsError`) is propagated directly
+    without falling back to `os.replace()`. On Windows (`win32`), if `os.link` raises a
+    non-`FileExistsError` `OSError` (such as OS/sandbox hard-link restriction), commits via
+    `os.rename`, which still refuses to overwrite existing files and raises `FileExistsError`.
     """
     serialized = json.dumps(payload, indent=2)
     if path.exists():
@@ -543,16 +552,11 @@ def _write_json_no_overwrite(path: Path, payload: Any) -> None:
         except FileExistsError:
             raise
         except OSError:
-            if sys.platform == "win32":
-                # On Windows, os.rename (MoveFileExW without REPLACE_EXISTING) fails with
-                # FileExistsError if `path` already exists while staying atomic on the same volume.
-                os.rename(tmp_path, path)
-            else:
-                if path.exists():
-                    raise FileExistsError(
-                        f"Refusing to overwrite existing result file '{path}'. Use a unique prefix."
-                    )
-                os.replace(tmp_path, path)
+            if sys.platform != "win32":
+                raise
+            # On Windows, os.rename (MoveFileExW without REPLACE_EXISTING) fails with
+            # FileExistsError if `path` already exists while staying atomic on the same volume.
+            os.rename(tmp_path, path)
     finally:
         if tmp_path is not None and tmp_path.exists():
             tmp_path.unlink()
