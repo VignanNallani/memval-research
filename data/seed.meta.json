@@ -1,0 +1,15 @@
+{
+  "mode": "mock",
+  "provider": "mock",
+  "model": "mock-deterministic-v1",
+  "seed": 42,
+  "total_cases": 60,
+  "label_counts": {
+    "duplicate": 15,
+    "update": 15,
+    "contradiction": 15,
+    "unrelated": 15
+  },
+  "verified": false,
+  "warning": "MOCK SEED DATA: Generated offline without an LLM API key. Do not report as real LLM output or human-verified ground truth."
+}
