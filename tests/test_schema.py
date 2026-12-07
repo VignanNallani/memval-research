@@ -1,4 +1,4 @@
-"""Tests for Case and Prediction schemas and manual gold dataset."""
+"""Tests for Case and Prediction schemas and manual/seed datasets."""
 
 from collections import Counter
 from pathlib import Path
@@ -25,6 +25,7 @@ def test_case_auto_derives_gold_action() -> None:
         label="duplicate",
         source="manual",
         verified=True,
+        target_memory_index=0,
     )
     assert case.gold_action == "SKIP"
 
@@ -39,10 +40,57 @@ def test_case_rejects_mismatched_action() -> None:
             gold_action="ADD",
             source="manual",
             verified=True,
+            target_memory_index=0,
         )
 
 
-def test_case_rejects_out_of_bounds_target_index() -> None:
+@pytest.mark.parametrize("label", ["duplicate", "update", "contradiction"])
+def test_case_rejects_missing_target_for_non_unrelated(label: str) -> None:
+    with pytest.raises(ValueError, match="non-null target_memory_index"):
+        Case(
+            id="c_missing_idx",
+            existing_memories=["User lives in Paris."],
+            new_statement="Statement",
+            label=label,  # type: ignore[arg-type]
+            source="manual",
+            verified=True,
+        )
+
+
+@pytest.mark.parametrize(
+    "label,idx",
+    [("duplicate", 0), ("update", 1), ("contradiction", 0)],
+)
+def test_case_accepts_valid_target_indices(label: str, idx: int) -> None:
+    case = Case(
+        id="c_valid",
+        existing_memories=["User lives in Paris.", "User uses VS Code."],
+        new_statement="Statement",
+        label=label,  # type: ignore[arg-type]
+        source="manual",
+        verified=True,
+        target_memory_index=idx,
+    )
+    assert case.target_memory_index == idx
+
+
+@pytest.mark.parametrize("memories", [[], ["User lives in Paris."]])
+def test_case_accepts_unrelated_with_null_target(memories: list[str]) -> None:
+    case = Case(
+        id="c_unr_ok",
+        existing_memories=memories,
+        new_statement="I play tennis.",
+        label="unrelated",
+        source="manual",
+        verified=True,
+        target_memory_index=None,
+    )
+    assert case.gold_action == "ADD"
+    assert case.target_memory_index is None
+
+
+@pytest.mark.parametrize("bad_idx", [-1, 1, 2])
+def test_case_rejects_out_of_bounds_target_index(bad_idx: int) -> None:
     with pytest.raises(ValueError, match="out of bounds"):
         Case(
             id="c3",
@@ -51,7 +99,7 @@ def test_case_rejects_out_of_bounds_target_index() -> None:
             label="update",
             source="manual",
             verified=True,
-            target_memory_index=2,
+            target_memory_index=bad_idx,
         )
 
 
@@ -94,6 +142,29 @@ def test_case_rejects_non_null_target_for_unrelated() -> None:
         )
 
 
+def test_case_and_prediction_reject_extra_fields() -> None:
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        Case(
+            id="c_extra",
+            existing_memories=[],
+            new_statement="I play tennis.",
+            label="unrelated",
+            source="manual",
+            verified=True,
+            unexpected_field="boom",  # type: ignore[call-arg]
+        )
+
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        Prediction(
+            case_id="c1",
+            system_name="sys",
+            label="unrelated",
+            action="ADD",
+            target_memory_index=None,
+            unexpected_field="boom",  # type: ignore[call-arg]
+        )
+
+
 def test_prediction_rejects_inconsistent_action_and_label() -> None:
     with pytest.raises(ValueError, match="does not match label"):
         Prediction(
@@ -105,7 +176,10 @@ def test_prediction_rejects_inconsistent_action_and_label() -> None:
         )
 
 
-@pytest.mark.parametrize("label,action", [("duplicate", "SKIP"), ("update", "REPLACE"), ("contradiction", "FLAG_CONFLICT")])
+@pytest.mark.parametrize(
+    "label,action",
+    [("duplicate", "SKIP"), ("update", "REPLACE"), ("contradiction", "FLAG_CONFLICT")],
+)
 def test_prediction_rejects_null_target_for_non_unrelated(label: str, action: str) -> None:
     with pytest.raises(ValueError, match="non-null target_memory_index"):
         Prediction(
@@ -168,6 +242,18 @@ def test_gold_manual_dataset_integrity() -> None:
         assert counts[label] == 3
     assert all(c.source == "manual" for c in cases)
     assert all(c.verified is True for c in cases)
+    assert all(c.gold_action == LABEL_TO_ACTION[c.label] for c in cases)
+
+
+def test_seed_dataset_loads_under_strict_schema() -> None:
+    seed_path = Path("data/seed.jsonl")
+    cases = load_cases(seed_path)
+    assert len(cases) == 60
+    counts = Counter(c.label for c in cases)
+    for label in VALID_LABELS:
+        assert counts[label] == 15
+    assert all(c.source == "llm_seed" for c in cases)
+    assert all(c.verified is False for c in cases)
     assert all(c.gold_action == LABEL_TO_ACTION[c.label] for c in cases)
 
 

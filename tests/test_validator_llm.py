@@ -212,6 +212,7 @@ def test_validator_predict_with_mocked_llm(tmp_path: Path) -> None:
         label="contradiction",
         source="manual",
         verified=True,
+        target_memory_index=0,
     )
     pred = validator.predict(case)
     assert pred.status == "ok"

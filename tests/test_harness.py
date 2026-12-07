@@ -23,6 +23,7 @@ def _make_case(case_id: str, label: MemoryLabel) -> Case:
         label=label,
         source="manual",
         verified=True,
+        target_memory_index=0 if label != "unrelated" else None,
     )
 
 

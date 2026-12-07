@@ -31,6 +31,7 @@ def test_baseline_above_threshold_predicts_update_replace() -> None:
         label="contradiction",
         source="manual",
         verified=True,
+        target_memory_index=1,
     )
     pred = baseline.predict(case)
     assert pred.label == "update"

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Annotated, Any, Literal, Sequence
 
-from pydantic import BaseModel, BeforeValidator, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 MemoryLabel = Literal["duplicate", "update", "contradiction", "unrelated"]
 MemoryAction = Literal["SKIP", "REPLACE", "FLAG_CONFLICT", "ADD"]
@@ -47,6 +47,8 @@ StrictOptionalIndex = Annotated[int | None, BeforeValidator(reject_bool_index)]
 class Case(BaseModel):
     """A single labeled memory-write evaluation case."""
 
+    model_config = ConfigDict(extra="forbid")
+
     id: str = Field(..., min_length=1)
     existing_memories: list[str] = Field(default_factory=list)
     new_statement: str = Field(..., min_length=1)
@@ -74,20 +76,28 @@ class Case(BaseModel):
                 "only 'unrelated' is valid"
             )
 
-        if self.label == "unrelated" and self.target_memory_index is not None:
-            raise ValueError("'unrelated' case must have target_memory_index=None")
+        if self.label == "unrelated":
+            if self.target_memory_index is not None:
+                raise ValueError("'unrelated' case must have target_memory_index=None")
+            return self
 
-        if self.target_memory_index is not None:
-            if self.target_memory_index < 0 or self.target_memory_index >= len(self.existing_memories):
-                raise ValueError(
-                    f"target_memory_index {self.target_memory_index} out of bounds for "
-                    f"{len(self.existing_memories)} existing memories"
-                )
+        if self.target_memory_index is None:
+            raise ValueError(
+                f"'{self.label}' case must have a non-null target_memory_index"
+            )
+
+        if self.target_memory_index < 0 or self.target_memory_index >= len(self.existing_memories):
+            raise ValueError(
+                f"target_memory_index {self.target_memory_index} out of bounds for "
+                f"{len(self.existing_memories)} existing memories"
+            )
         return self
 
 
 class Prediction(BaseModel):
     """Structured prediction (or explicit validation failure) returned by a memory-write system."""
+
+    model_config = ConfigDict(extra="forbid")
 
     case_id: str = Field(..., min_length=1)
     system_name: str = Field(..., min_length=1)
