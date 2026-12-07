@@ -47,3 +47,25 @@
 1. **Configure a real base LLM** in `.env` (`LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`), regenerate `data/seed.jsonl` from the real LLM, and manually audit/verify a larger gold split (`verified=true`) using `LABELING_GUIDE.md`.
 2. **Implement System A (`Mem0Adapter`)** using `mem0.Memory.from_config(...)` with the same base LLM and evaluate Systems A, B, and C side-by-side on the verified gold dataset (separating model warm-up from per-case latency timing in System B).
 3. **Run error & threshold analysis**: Sweep System B's cosine threshold (e.g., `0.4`–`0.8`) and inspect System C's confusion matrix on `update` vs. `contradiction` and `duplicate` vs. `contradiction` to refine the validator prompt.
+
+---
+
+## Validation & Evaluation Integrity Update
+
+### Changes Made & Rationale
+1. **Strict System C output validation** ([src/memval/systems/validator_llm.py](src/memval/systems/validator_llm.py)):
+   - Enforced `ValidatorOutput` with `extra="forbid"` and required fields (`label`, `target_memory_index`, `reasoning`), rejecting booleans, non-integers, missing/extra keys, and invalid labels.
+   - Enforced label-target semantics: `duplicate`/`update`/`contradiction` require a non-null `target_memory_index` within `[0, len(existing_memories))`; `unrelated` requires `target_memory_index=null`; empty `existing_memories` only permits `unrelated`.
+   - Removed silent index-to-null repair and silent `unrelated`/`ADD` fallback. `parse_validator_response` raises `ValidatorResponseError`, and `LLMValidator.predict` records `status="validation_failed"` with `label=None`, `action=None`, `error`, and `raw_response`.
+2. **Schema validation** ([src/memval/schema.py](src/memval/schema.py)):
+   - Added `reject_bool_index` (`BeforeValidator`) to reject boolean and non-integer target indices on `Case` and `Prediction` in Pydantic v2.
+   - Added `PredictionStatus` (`"ok" | "validation_failed"`) and model validation enforcing `label`/`action`/`target_memory_index` consistency and explicit failure invariants, plus `validate_prediction_against_case`.
+   - Enforced empty-memory (`unrelated`-only) and `unrelated` (`target_memory_index=None`) constraints on `Case`.
+3. **Evaluation harness integrity** ([src/memval/eval/harness.py](src/memval/eval/harness.py)):
+   - Added `validate_predictions` and `EvaluationIntegrityError` verifying prediction count, `case_id` alignment, label/action consistency, and target index bounds.
+   - Prevented failed predictions from being omitted or scored as `unrelated`: `compute_metrics` raises `EvaluationIntegrityError` on failed predictions, and `evaluate_system` preserves all failure details while marking the run `status="incomplete"` (`evaluation_complete=False`, `metrics=None`) or raising when `fail_on_incomplete=True`.
+   - Documented the false-conflict rate formula (`non-contradiction cases predicted as contradiction / all non-contradiction cases`).
+4. **Preserved artifacts**: `data/gold_manual.jsonl`, historical `results/day1_*.json`, System B (`baseline_fixed_rule.py`), and System A (`mem0_adapter.py` stub) remain unmodified.
+
+### Updated Verification
+- `.\.venv\Scripts\pytest.exe -v`: **52 passed** (33 new/expanded regression checks across `tests/test_schema.py`, `tests/test_validator_llm.py`, and `tests/test_harness.py`).

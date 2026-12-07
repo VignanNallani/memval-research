@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Literal, Sequence
+from typing import Annotated, Any, Literal, Sequence
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, Field, model_validator
 
 MemoryLabel = Literal["duplicate", "update", "contradiction", "unrelated"]
 MemoryAction = Literal["SKIP", "REPLACE", "FLAG_CONFLICT", "ADD"]
 CaseSource = Literal["manual", "llm_seed"]
+PredictionStatus = Literal["ok", "validation_failed"]
 
 VALID_LABELS: tuple[MemoryLabel, ...] = (
     "duplicate",
@@ -27,6 +28,22 @@ LABEL_TO_ACTION: dict[MemoryLabel, MemoryAction] = {
 }
 
 
+def reject_bool_index(value: Any) -> int | None:
+    """Reject boolean or non-integer values for target_memory_index."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError("target_memory_index cannot be a boolean")
+    if not isinstance(value, int):
+        raise ValueError(
+            f"target_memory_index must be an integer or null, got {type(value).__name__}"
+        )
+    return value
+
+
+StrictOptionalIndex = Annotated[int | None, BeforeValidator(reject_bool_index)]
+
+
 class Case(BaseModel):
     """A single labeled memory-write evaluation case."""
 
@@ -38,7 +55,7 @@ class Case(BaseModel):
     source: CaseSource
     verified: bool = False
     notes: str = ""
-    target_memory_index: int | None = None
+    target_memory_index: StrictOptionalIndex = None
 
     @model_validator(mode="after")
     def _validate_action_and_target(self) -> Case:
@@ -51,6 +68,15 @@ class Case(BaseModel):
                 f"(expected '{expected_action}')"
             )
 
+        if not self.existing_memories and self.label != "unrelated":
+            raise ValueError(
+                f"label '{self.label}' is invalid when existing_memories is empty; "
+                "only 'unrelated' is valid"
+            )
+
+        if self.label == "unrelated" and self.target_memory_index is not None:
+            raise ValueError("'unrelated' case must have target_memory_index=None")
+
         if self.target_memory_index is not None:
             if self.target_memory_index < 0 or self.target_memory_index >= len(self.existing_memories):
                 raise ValueError(
@@ -61,19 +87,106 @@ class Case(BaseModel):
 
 
 class Prediction(BaseModel):
-    """Structured prediction returned by a memory-write system."""
+    """Structured prediction (or explicit validation failure) returned by a memory-write system."""
 
-    case_id: str
-    system_name: str
-    label: MemoryLabel
-    action: MemoryAction
-    target_memory_index: int | None = None
+    case_id: str = Field(..., min_length=1)
+    system_name: str = Field(..., min_length=1)
+    status: PredictionStatus = "ok"
+    label: MemoryLabel | None = None
+    action: MemoryAction | None = None
+    target_memory_index: StrictOptionalIndex = None
     reasoning: str = ""
+    error: str | None = None
     latency_ms: float = 0.0
     input_tokens: int = 0
     output_tokens: int = 0
     raw_response: str | None = None
     parse_fallback_used: bool = False
+
+    @model_validator(mode="after")
+    def _validate_prediction_consistency(self) -> Prediction:
+        if self.status == "validation_failed":
+            if (
+                self.label is not None
+                or self.action is not None
+                or self.target_memory_index is not None
+            ):
+                raise ValueError(
+                    "Failed predictions (status='validation_failed') must not set "
+                    "label, action, or target_memory_index"
+                )
+            if not self.error or not self.error.strip():
+                raise ValueError("Failed predictions must include a non-empty error description")
+            return self
+
+        if self.label is None or self.action is None:
+            raise ValueError("Valid predictions (status='ok') must set both label and action")
+
+        expected_action = LABEL_TO_ACTION[self.label]
+        if self.action != expected_action:
+            raise ValueError(
+                f"prediction action '{self.action}' does not match label '{self.label}' "
+                f"(expected '{expected_action}')"
+            )
+
+        if self.label == "unrelated" and self.target_memory_index is not None:
+            raise ValueError("'unrelated' prediction must have target_memory_index=None")
+
+        if self.label != "unrelated" and self.target_memory_index is None:
+            raise ValueError(
+                f"'{self.label}' prediction must have a non-null target_memory_index"
+            )
+
+        if self.target_memory_index is not None and self.target_memory_index < 0:
+            raise ValueError(
+                f"target_memory_index {self.target_memory_index} must be non-negative"
+            )
+        return self
+
+
+def validate_prediction_against_case(case: Case, prediction: Prediction) -> None:
+    """Validate prediction ID, label/action consistency, and target index bounds against case."""
+    if prediction.case_id != case.id:
+        raise ValueError(
+            f"Prediction case_id '{prediction.case_id}' does not match case id '{case.id}'"
+        )
+
+    if prediction.status == "validation_failed":
+        return
+
+    assert prediction.label is not None
+    assert prediction.action is not None
+    expected_action = LABEL_TO_ACTION[prediction.label]
+    if prediction.action != expected_action:
+        raise ValueError(
+            f"Prediction action '{prediction.action}' does not match label '{prediction.label}'"
+        )
+
+    num_memories = len(case.existing_memories)
+    if num_memories == 0 and prediction.label != "unrelated":
+        raise ValueError(
+            f"Prediction label '{prediction.label}' is invalid for case '{case.id}' "
+            "with no existing memories"
+        )
+
+    if prediction.label == "unrelated":
+        if prediction.target_memory_index is not None:
+            raise ValueError(
+                f"Prediction for case '{case.id}' with label 'unrelated' must have "
+                "target_memory_index=None"
+            )
+        return
+
+    if prediction.target_memory_index is None:
+        raise ValueError(
+            f"Prediction for case '{case.id}' with label '{prediction.label}' "
+            "must have a non-null target_memory_index"
+        )
+    if prediction.target_memory_index < 0 or prediction.target_memory_index >= num_memories:
+        raise ValueError(
+            f"Prediction target_memory_index {prediction.target_memory_index} out of bounds for "
+            f"case '{case.id}' with {num_memories} existing memories"
+        )
 
 
 def load_cases(path: str | Path) -> list[Case]:

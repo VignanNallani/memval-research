@@ -1,4 +1,4 @@
-"""System C: Explicit LLM-based validator with strict JSON parsing and fallback."""
+"""System C: Explicit LLM-based validator with strict JSON validation and safe failure."""
 
 from __future__ import annotations
 
@@ -6,10 +6,16 @@ import json
 import re
 from typing import Any
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from memval.llm_client import LLMClient
-from memval.schema import LABEL_TO_ACTION, VALID_LABELS, Case, MemoryLabel, Prediction
+from memval.schema import (
+    LABEL_TO_ACTION,
+    Case,
+    MemoryLabel,
+    Prediction,
+    StrictOptionalIndex,
+)
 
 VALIDATOR_SYSTEM_PROMPT = """You are an explicit memory-write validator for a conversational agent.
 Your task is to compare a new user statement against existing stored memories and decide whether the new statement is a duplicate, a temporally grounded update, an explicit contradiction, or unrelated.
@@ -34,12 +40,18 @@ Output ONLY a valid JSON object with exact keys:
 Do not include markdown fences, commentary, or extra keys."""
 
 
+class ValidatorResponseError(ValueError):
+    """Raised when System C produces malformed or semantically invalid output."""
+
+
 class ValidatorOutput(BaseModel):
-    """Schema for structured JSON returned by System C."""
+    """Strict schema for structured JSON returned by System C."""
+
+    model_config = ConfigDict(extra="forbid")
 
     label: MemoryLabel
-    target_memory_index: int | None = None
-    reasoning: str = Field(default="")
+    target_memory_index: StrictOptionalIndex
+    reasoning: str
 
 
 def build_validator_user_prompt(case: Case) -> str:
@@ -80,78 +92,65 @@ def _extract_json_candidate(raw_text: str) -> dict[str, Any] | None:
     return None
 
 
-def _normalize_and_validate(
-    payload: dict[str, Any],
-    num_memories: int,
-) -> tuple[ValidatorOutput, bool]:
-    """Validate parsed JSON dict and repair minor index issues if needed."""
-    repaired = False
+def _validate_payload(payload: dict[str, Any], num_memories: int) -> ValidatorOutput:
+    """Validate structure, types, label semantics, and index bounds without silent repair."""
     normalized = dict(payload)
-
     if isinstance(normalized.get("label"), str):
         normalized["label"] = normalized["label"].strip().lower()
 
-    label_val = normalized.get("label")
-    if label_val not in VALID_LABELS:
-        raise ValueError(f"Invalid label: {label_val!r}")
+    try:
+        validated = ValidatorOutput.model_validate(normalized)
+    except ValidationError as exc:
+        raise ValidatorResponseError(f"Invalid validator response schema: {exc}") from exc
 
-    idx = normalized.get("target_memory_index")
-    if idx is not None and not isinstance(idx, int):
-        if isinstance(idx, str) and idx.strip().isdigit():
-            idx = int(idx.strip())
-            normalized["target_memory_index"] = idx
-            repaired = True
-        else:
-            normalized["target_memory_index"] = None
-            idx = None
-            repaired = True
+    if num_memories == 0 and validated.label != "unrelated":
+        raise ValidatorResponseError(
+            f"Label '{validated.label}' is invalid when existing_memories is empty; "
+            "only 'unrelated' is valid"
+        )
 
-    if isinstance(idx, bool):
-        normalized["target_memory_index"] = None
-        idx = None
-        repaired = True
+    if validated.label == "unrelated":
+        if validated.target_memory_index is not None:
+            raise ValidatorResponseError(
+                "'unrelated' label must have target_memory_index=null"
+            )
+    else:
+        if validated.target_memory_index is None:
+            raise ValidatorResponseError(
+                f"'{validated.label}' label requires a non-null integer target_memory_index"
+            )
+        if validated.target_memory_index < 0 or validated.target_memory_index >= num_memories:
+            raise ValidatorResponseError(
+                f"target_memory_index {validated.target_memory_index} out of range for "
+                f"{num_memories} existing memories"
+            )
 
-    if label_val == "unrelated" and idx is not None:
-        normalized["target_memory_index"] = None
-        repaired = True
-    elif idx is not None and (idx < 0 or idx >= num_memories):
-        normalized["target_memory_index"] = None
-        repaired = True
-
-    validated = ValidatorOutput.model_validate(normalized)
-    return validated, repaired
+    return validated
 
 
 def parse_validator_response(
     raw_text: str,
     num_memories: int,
 ) -> tuple[ValidatorOutput, bool]:
-    """Parse LLM output strictly first, falling back gracefully on formatting or schema errors."""
+    """Parse and validate LLM output strictly; raise ValidatorResponseError on invalid output."""
+    if not isinstance(raw_text, str) or not raw_text.strip():
+        raise ValidatorResponseError("Validator returned an empty response")
+
     stripped = raw_text.strip()
     try:
         parsed = json.loads(stripped)
-        if isinstance(parsed, dict):
-            validated, repaired = _normalize_and_validate(parsed, num_memories)
-            return validated, repaired
-    except (json.JSONDecodeError, ValidationError, ValueError):
-        pass
+    except json.JSONDecodeError:
+        extracted = _extract_json_candidate(raw_text)
+        if extracted is None:
+            raise ValidatorResponseError("Validator response is not valid JSON")
+        return _validate_payload(extracted, num_memories), True
 
-    extracted = _extract_json_candidate(raw_text)
-    if extracted is not None:
-        try:
-            validated, _ = _normalize_and_validate(extracted, num_memories)
-            return validated, True
-        except (ValidationError, ValueError):
-            pass
+    if not isinstance(parsed, dict):
+        raise ValidatorResponseError(
+            f"Validator response must be a JSON object, got {type(parsed).__name__}"
+        )
 
-    return (
-        ValidatorOutput(
-            label="unrelated",
-            target_memory_index=None,
-            reasoning="Fallback: failed to parse valid validator JSON; defaulting to ADD.",
-        ),
-        True,
-    )
+    return _validate_payload(parsed, num_memories), False
 
 
 class LLMValidator:
@@ -159,8 +158,13 @@ class LLMValidator:
 
     name = "system_c_validator"
 
-    def __init__(self, llm_client: LLMClient | None = None) -> None:
+    def __init__(
+        self,
+        llm_client: LLMClient | None = None,
+        raise_on_error: bool = False,
+    ) -> None:
         self.llm_client = llm_client or LLMClient()
+        self.raise_on_error = raise_on_error
 
     def predict(self, case: Case) -> Prediction:
         """Classify a candidate memory write using deterministic temperature=0."""
@@ -172,13 +176,35 @@ class LLMValidator:
             json_mode=True,
             call_type="validator",
         )
-        parsed, fallback_used = parse_validator_response(
-            response.content,
-            num_memories=len(case.existing_memories),
-        )
+        try:
+            parsed, fallback_used = parse_validator_response(
+                response.content,
+                num_memories=len(case.existing_memories),
+            )
+        except ValidatorResponseError as exc:
+            if self.raise_on_error:
+                raise
+            return Prediction(
+                case_id=case.id,
+                system_name=self.name,
+                status="validation_failed",
+                label=None,
+                action=None,
+                target_memory_index=None,
+                reasoning="",
+                error=str(exc),
+                latency_ms=response.latency_ms,
+                input_tokens=response.input_tokens,
+                output_tokens=response.output_tokens,
+                raw_response=response.content,
+                parse_fallback_used=True,
+            )
+
+        assert parsed.label in LABEL_TO_ACTION
         return Prediction(
             case_id=case.id,
             system_name=self.name,
+            status="ok",
             label=parsed.label,
             action=LABEL_TO_ACTION[parsed.label],
             target_memory_index=parsed.target_memory_index,
