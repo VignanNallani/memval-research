@@ -69,3 +69,24 @@
 
 ### Updated Verification
 - `.\.venv\Scripts\pytest.exe -v`: **52 passed** (33 new/expanded regression checks across `tests/test_schema.py`, `tests/test_validator_llm.py`, and `tests/test_harness.py`).
+
+---
+
+## Harness Hardening & Experiment Integrity Update
+
+### Changes Made & Rationale
+1. **Per-case failure isolation** ([src/memval/eval/harness.py](src/memval/eval/harness.py), [src/memval/schema.py](src/memval/schema.py)):
+   - Added `execution_failed` to `PredictionStatus` alongside `validation_failed`.
+   - `evaluate_system()` executes every case independently in a loop; any raised exception is recorded as `status="execution_failed"` with `label=None`, `action=None`, and `error="{Type}: {msg}"` while preserving all successful predictions.
+   - Incomplete runs omit classification metrics (`metrics=None`, `status="incomplete"`, `evaluation_complete=False`); when `fail_on_incomplete=True`, `run_harness()` persists the incomplete artifact/summary before raising `EvaluationIntegrityError`.
+2. **Overwrite protection** ([src/memval/eval/harness.py](src/memval/eval/harness.py)):
+   - `run_harness()` defaults `prefix` to a UTC timestamp (`exp_YYYYMMDDTHHMMSSZ`), pre-checks all per-system and `*_summary.json` output paths, and writes with exclusive creation (`"x"`), raising `FileExistsError` rather than overwriting historical Day 1 or prior experiment files.
+3. **Structured metadata & split separation** ([src/memval/eval/harness.py](src/memval/eval/harness.py), [src/memval/systems/validator_llm.py](src/memval/systems/validator_llm.py)):
+   - Added `VALIDATOR_PROMPT_VERSION` and `VALIDATOR_PROMPT_SHA256` on `LLMValidator`.
+   - Recorded `metadata` per evaluation run: `timestamp_utc`, `dataset_name`, `dataset_path`, deterministic `dataset_sha256`, `dataset_verification_status` (`verified_gold` | `unverified_exploratory` | `mixed_exploratory`), `is_gold_standard`, case counts, `system_name`, `llm_provider`, `llm_model`, `is_mock_llm`, `embedding_model`, `threshold`, `prompt_version`, `prompt_sha256`, `status`, and failure counts (using `null` when unavailable).
+4. **Metrics consistency** ([src/memval/eval/harness.py](src/memval/eval/harness.py)):
+   - Added zero-division-safe `contradiction_precision` and `contradiction_recall` to `compute_metrics()` while preserving `accuracy`, 4-class `macro_f1`, 4x4 `confusion_matrix`, and `false_conflict_rate`.
+5. **Preserved artifacts**: `data/gold_manual.jsonl`, `data/seed.jsonl`, historical `results/day1_*.json`, System B (`baseline_fixed_rule.py`), and System A (`mem0_adapter.py` stub) remain unmodified.
+
+### Updated Verification
+- `.\.venv\Scripts\pytest.exe -v`: **69 passed** (covering `Case`/`Prediction` invariants, System B, System C strict validation, and harness failure isolation, overwrite protection, deterministic SHA-256 hashing, dataset split classification, and metrics).

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import Any
@@ -38,6 +39,9 @@ Output ONLY a valid JSON object with exact keys:
   "reasoning": "<concise 1-sentence justification>"
 }
 Do not include markdown fences, commentary, or extra keys."""
+
+VALIDATOR_PROMPT_VERSION = "v1"
+VALIDATOR_PROMPT_SHA256 = hashlib.sha256(VALIDATOR_SYSTEM_PROMPT.encode("utf-8")).hexdigest()
 
 
 class ValidatorResponseError(ValueError):
@@ -157,6 +161,8 @@ class LLMValidator:
     """System C: Explicit LLM-based memory validator."""
 
     name = "system_c_validator"
+    prompt_version = VALIDATOR_PROMPT_VERSION
+    prompt_sha256 = VALIDATOR_PROMPT_SHA256
 
     def __init__(
         self,

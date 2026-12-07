@@ -11,7 +11,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_valida
 MemoryLabel = Literal["duplicate", "update", "contradiction", "unrelated"]
 MemoryAction = Literal["SKIP", "REPLACE", "FLAG_CONFLICT", "ADD"]
 CaseSource = Literal["manual", "llm_seed"]
-PredictionStatus = Literal["ok", "validation_failed"]
+PredictionStatus = Literal["ok", "validation_failed", "execution_failed"]
 
 VALID_LABELS: tuple[MemoryLabel, ...] = (
     "duplicate",
@@ -115,14 +115,14 @@ class Prediction(BaseModel):
 
     @model_validator(mode="after")
     def _validate_prediction_consistency(self) -> Prediction:
-        if self.status == "validation_failed":
+        if self.status != "ok":
             if (
                 self.label is not None
                 or self.action is not None
                 or self.target_memory_index is not None
             ):
                 raise ValueError(
-                    "Failed predictions (status='validation_failed') must not set "
+                    f"Failed predictions (status='{self.status}') must not set "
                     "label, action, or target_memory_index"
                 )
             if not self.error or not self.error.strip():
@@ -161,7 +161,7 @@ def validate_prediction_against_case(case: Case, prediction: Prediction) -> None
             f"Prediction case_id '{prediction.case_id}' does not match case id '{case.id}'"
         )
 
-    if prediction.status == "validation_failed":
+    if prediction.status != "ok":
         return
 
     assert prediction.label is not None
