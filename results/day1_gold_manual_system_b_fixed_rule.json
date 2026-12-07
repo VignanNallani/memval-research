@@ -1,0 +1,215 @@
+{
+  "dataset": "gold_manual",
+  "system": "system_b_fixed_rule",
+  "verified_cases": 12,
+  "unverified_cases": 0,
+  "mock_dataset_cases": 0,
+  "mode_info": {
+    "llm_provider": "none",
+    "embedding_model": "all-MiniLM-L6-v2",
+    "threshold": 0.6
+  },
+  "metrics": {
+    "num_cases": 12,
+    "accuracy": 0.25,
+    "macro_f1": 0.125,
+    "false_conflict_rate": 0.0,
+    "false_conflicts": 0,
+    "non_conflict_cases": 9,
+    "mean_latency_ms": 3266.466,
+    "total_input_tokens": 0,
+    "total_output_tokens": 0,
+    "total_tokens": 0,
+    "parse_fallback_count": 0,
+    "labels": [
+      "duplicate",
+      "update",
+      "contradiction",
+      "unrelated"
+    ],
+    "confusion_matrix": [
+      [
+        0,
+        3,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        3
+      ],
+      [
+        0,
+        0,
+        0,
+        3
+      ],
+      [
+        0,
+        0,
+        0,
+        3
+      ]
+    ]
+  },
+  "predictions": [
+    {
+      "case_id": "gold_dup_01",
+      "system_name": "system_b_fixed_rule",
+      "label": "update",
+      "action": "REPLACE",
+      "target_memory_index": 0,
+      "reasoning": "Max cosine similarity 0.6063 >= threshold 0.60 at memory[0]; predicting update (REPLACE).",
+      "latency_ms": 38714.212,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "raw_response": null,
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_dup_02",
+      "system_name": "system_b_fixed_rule",
+      "label": "update",
+      "action": "REPLACE",
+      "target_memory_index": 0,
+      "reasoning": "Max cosine similarity 0.7527 >= threshold 0.60 at memory[0]; predicting update (REPLACE).",
+      "latency_ms": 40.292,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "raw_response": null,
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_dup_03",
+      "system_name": "system_b_fixed_rule",
+      "label": "update",
+      "action": "REPLACE",
+      "target_memory_index": 1,
+      "reasoning": "Max cosine similarity 0.7244 >= threshold 0.60 at memory[1]; predicting update (REPLACE).",
+      "latency_ms": 47.411,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "raw_response": null,
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_upd_01",
+      "system_name": "system_b_fixed_rule",
+      "label": "unrelated",
+      "action": "ADD",
+      "target_memory_index": null,
+      "reasoning": "Max cosine similarity 0.2938 < threshold 0.60; predicting unrelated (ADD).",
+      "latency_ms": 56.896,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "raw_response": null,
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_upd_02",
+      "system_name": "system_b_fixed_rule",
+      "label": "unrelated",
+      "action": "ADD",
+      "target_memory_index": null,
+      "reasoning": "Max cosine similarity 0.2854 < threshold 0.60; predicting unrelated (ADD).",
+      "latency_ms": 51.351,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "raw_response": null,
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_upd_03",
+      "system_name": "system_b_fixed_rule",
+      "label": "unrelated",
+      "action": "ADD",
+      "target_memory_index": null,
+      "reasoning": "Max cosine similarity 0.5772 < threshold 0.60; predicting unrelated (ADD).",
+      "latency_ms": 53.965,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "raw_response": null,
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_con_01",
+      "system_name": "system_b_fixed_rule",
+      "label": "unrelated",
+      "action": "ADD",
+      "target_memory_index": null,
+      "reasoning": "Max cosine similarity 0.1289 < threshold 0.60; predicting unrelated (ADD).",
+      "latency_ms": 43.005,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "raw_response": null,
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_con_02",
+      "system_name": "system_b_fixed_rule",
+      "label": "unrelated",
+      "action": "ADD",
+      "target_memory_index": null,
+      "reasoning": "Max cosine similarity 0.4135 < threshold 0.60; predicting unrelated (ADD).",
+      "latency_ms": 37.695,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "raw_response": null,
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_con_03",
+      "system_name": "system_b_fixed_rule",
+      "label": "unrelated",
+      "action": "ADD",
+      "target_memory_index": null,
+      "reasoning": "Max cosine similarity 0.3360 < threshold 0.60; predicting unrelated (ADD).",
+      "latency_ms": 47.284,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "raw_response": null,
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_unr_01",
+      "system_name": "system_b_fixed_rule",
+      "label": "unrelated",
+      "action": "ADD",
+      "target_memory_index": null,
+      "reasoning": "Max cosine similarity 0.0010 < threshold 0.60; predicting unrelated (ADD).",
+      "latency_ms": 30.097,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "raw_response": null,
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_unr_02",
+      "system_name": "system_b_fixed_rule",
+      "label": "unrelated",
+      "action": "ADD",
+      "target_memory_index": null,
+      "reasoning": "Max cosine similarity 0.0360 < threshold 0.60; predicting unrelated (ADD).",
+      "latency_ms": 41.859,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "raw_response": null,
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_unr_03",
+      "system_name": "system_b_fixed_rule",
+      "label": "unrelated",
+      "action": "ADD",
+      "target_memory_index": null,
+      "reasoning": "Max cosine similarity 0.0636 < threshold 0.60; predicting unrelated (ADD).",
+      "latency_ms": 33.53,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "raw_response": null,
+      "parse_fallback_used": false
+    }
+  ]
+}

@@ -1,0 +1,226 @@
+[
+  {
+    "dataset": "gold_manual",
+    "system": "system_b_fixed_rule",
+    "mode_info": {
+      "llm_provider": "none",
+      "embedding_model": "all-MiniLM-L6-v2",
+      "threshold": 0.6
+    },
+    "verified_cases": 12,
+    "mock_dataset_cases": 0,
+    "metrics": {
+      "num_cases": 12,
+      "accuracy": 0.25,
+      "macro_f1": 0.125,
+      "false_conflict_rate": 0.0,
+      "false_conflicts": 0,
+      "non_conflict_cases": 9,
+      "mean_latency_ms": 3266.466,
+      "total_input_tokens": 0,
+      "total_output_tokens": 0,
+      "total_tokens": 0,
+      "parse_fallback_count": 0,
+      "labels": [
+        "duplicate",
+        "update",
+        "contradiction",
+        "unrelated"
+      ],
+      "confusion_matrix": [
+        [
+          0,
+          3,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          3
+        ],
+        [
+          0,
+          0,
+          0,
+          3
+        ],
+        [
+          0,
+          0,
+          0,
+          3
+        ]
+      ]
+    }
+  },
+  {
+    "dataset": "gold_manual",
+    "system": "system_c_validator",
+    "mode_info": {
+      "llm_provider": "mock",
+      "llm_model": "mock-deterministic-v1",
+      "is_mock_llm": true
+    },
+    "verified_cases": 12,
+    "mock_dataset_cases": 0,
+    "metrics": {
+      "num_cases": 12,
+      "accuracy": 0.8333,
+      "macro_f1": 0.8125,
+      "false_conflict_rate": 0.2222,
+      "false_conflicts": 2,
+      "non_conflict_cases": 9,
+      "mean_latency_ms": 0.32,
+      "total_input_tokens": 2643,
+      "total_output_tokens": 139,
+      "total_tokens": 2782,
+      "parse_fallback_count": 0,
+      "labels": [
+        "duplicate",
+        "update",
+        "contradiction",
+        "unrelated"
+      ],
+      "confusion_matrix": [
+        [
+          1,
+          0,
+          2,
+          0
+        ],
+        [
+          0,
+          3,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          3,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          3
+        ]
+      ]
+    }
+  },
+  {
+    "dataset": "seed",
+    "system": "system_b_fixed_rule",
+    "mode_info": {
+      "llm_provider": "none",
+      "embedding_model": "all-MiniLM-L6-v2",
+      "threshold": 0.6
+    },
+    "verified_cases": 0,
+    "mock_dataset_cases": 60,
+    "metrics": {
+      "num_cases": 60,
+      "accuracy": 0.3833,
+      "macro_f1": 0.2515,
+      "false_conflict_rate": 0.0,
+      "false_conflicts": 0,
+      "non_conflict_cases": 45,
+      "mean_latency_ms": 61.851,
+      "total_input_tokens": 0,
+      "total_output_tokens": 0,
+      "total_tokens": 0,
+      "parse_fallback_count": 0,
+      "labels": [
+        "duplicate",
+        "update",
+        "contradiction",
+        "unrelated"
+      ],
+      "confusion_matrix": [
+        [
+          0,
+          15,
+          0,
+          0
+        ],
+        [
+          0,
+          8,
+          0,
+          7
+        ],
+        [
+          0,
+          4,
+          0,
+          11
+        ],
+        [
+          0,
+          0,
+          0,
+          15
+        ]
+      ]
+    }
+  },
+  {
+    "dataset": "seed",
+    "system": "system_c_validator",
+    "mode_info": {
+      "llm_provider": "mock",
+      "llm_model": "mock-deterministic-v1",
+      "is_mock_llm": true
+    },
+    "verified_cases": 0,
+    "mock_dataset_cases": 60,
+    "metrics": {
+      "num_cases": 60,
+      "accuracy": 0.8,
+      "macro_f1": 0.7715,
+      "false_conflict_rate": 0.2444,
+      "false_conflicts": 11,
+      "non_conflict_cases": 45,
+      "mean_latency_ms": 0.316,
+      "total_input_tokens": 13310,
+      "total_output_tokens": 692,
+      "total_tokens": 14002,
+      "parse_fallback_count": 0,
+      "labels": [
+        "duplicate",
+        "update",
+        "contradiction",
+        "unrelated"
+      ],
+      "confusion_matrix": [
+        [
+          4,
+          0,
+          11,
+          0
+        ],
+        [
+          0,
+          14,
+          0,
+          1
+        ],
+        [
+          0,
+          0,
+          15,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          15
+        ]
+      ]
+    }
+  }
+]

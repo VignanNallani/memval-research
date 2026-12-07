@@ -1,0 +1,215 @@
+{
+  "dataset": "gold_manual",
+  "system": "system_c_validator",
+  "verified_cases": 12,
+  "unverified_cases": 0,
+  "mock_dataset_cases": 0,
+  "mode_info": {
+    "llm_provider": "mock",
+    "llm_model": "mock-deterministic-v1",
+    "is_mock_llm": true
+  },
+  "metrics": {
+    "num_cases": 12,
+    "accuracy": 0.8333,
+    "macro_f1": 0.8125,
+    "false_conflict_rate": 0.2222,
+    "false_conflicts": 2,
+    "non_conflict_cases": 9,
+    "mean_latency_ms": 0.32,
+    "total_input_tokens": 2643,
+    "total_output_tokens": 139,
+    "total_tokens": 2782,
+    "parse_fallback_count": 0,
+    "labels": [
+      "duplicate",
+      "update",
+      "contradiction",
+      "unrelated"
+    ],
+    "confusion_matrix": [
+      [
+        1,
+        0,
+        2,
+        0
+      ],
+      [
+        0,
+        3,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        3,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        3
+      ]
+    ]
+  },
+  "predictions": [
+    {
+      "case_id": "gold_dup_01",
+      "system_name": "system_c_validator",
+      "label": "contradiction",
+      "action": "FLAG_CONFLICT",
+      "target_memory_index": 0,
+      "reasoning": "[MOCK] Overlapping attribute/domain without temporal marker.",
+      "latency_ms": 1.166,
+      "input_tokens": 221,
+      "output_tokens": 11,
+      "raw_response": "{\"label\": \"contradiction\", \"target_memory_index\": 0, \"reasoning\": \"[MOCK] Overlapping attribute/domain without temporal marker.\"}",
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_dup_02",
+      "system_name": "system_c_validator",
+      "label": "contradiction",
+      "action": "FLAG_CONFLICT",
+      "target_memory_index": 0,
+      "reasoning": "[MOCK] Overlapping attribute/domain without temporal marker.",
+      "latency_ms": 0.33,
+      "input_tokens": 215,
+      "output_tokens": 11,
+      "raw_response": "{\"label\": \"contradiction\", \"target_memory_index\": 0, \"reasoning\": \"[MOCK] Overlapping attribute/domain without temporal marker.\"}",
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_dup_03",
+      "system_name": "system_c_validator",
+      "label": "duplicate",
+      "action": "SKIP",
+      "target_memory_index": 1,
+      "reasoning": "[MOCK] High token overlap without temporal-change marker.",
+      "latency_ms": 0.288,
+      "input_tokens": 226,
+      "output_tokens": 12,
+      "raw_response": "{\"label\": \"duplicate\", \"target_memory_index\": 1, \"reasoning\": \"[MOCK] High token overlap without temporal-change marker.\"}",
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_upd_01",
+      "system_name": "system_c_validator",
+      "label": "update",
+      "action": "REPLACE",
+      "target_memory_index": 0,
+      "reasoning": "[MOCK] Detected temporal-change marker with related existing memory.",
+      "latency_ms": 0.204,
+      "input_tokens": 219,
+      "output_tokens": 13,
+      "raw_response": "{\"label\": \"update\", \"target_memory_index\": 0, \"reasoning\": \"[MOCK] Detected temporal-change marker with related existing memory.\"}",
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_upd_02",
+      "system_name": "system_c_validator",
+      "label": "update",
+      "action": "REPLACE",
+      "target_memory_index": 0,
+      "reasoning": "[MOCK] Detected temporal-change marker with related existing memory.",
+      "latency_ms": 0.251,
+      "input_tokens": 225,
+      "output_tokens": 13,
+      "raw_response": "{\"label\": \"update\", \"target_memory_index\": 0, \"reasoning\": \"[MOCK] Detected temporal-change marker with related existing memory.\"}",
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_upd_03",
+      "system_name": "system_c_validator",
+      "label": "update",
+      "action": "REPLACE",
+      "target_memory_index": 0,
+      "reasoning": "[MOCK] Detected temporal-change marker with related existing memory.",
+      "latency_ms": 0.254,
+      "input_tokens": 228,
+      "output_tokens": 13,
+      "raw_response": "{\"label\": \"update\", \"target_memory_index\": 0, \"reasoning\": \"[MOCK] Detected temporal-change marker with related existing memory.\"}",
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_con_01",
+      "system_name": "system_c_validator",
+      "label": "contradiction",
+      "action": "FLAG_CONFLICT",
+      "target_memory_index": 0,
+      "reasoning": "[MOCK] Overlapping attribute/domain without temporal marker.",
+      "latency_ms": 0.198,
+      "input_tokens": 219,
+      "output_tokens": 11,
+      "raw_response": "{\"label\": \"contradiction\", \"target_memory_index\": 0, \"reasoning\": \"[MOCK] Overlapping attribute/domain without temporal marker.\"}",
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_con_02",
+      "system_name": "system_c_validator",
+      "label": "contradiction",
+      "action": "FLAG_CONFLICT",
+      "target_memory_index": 0,
+      "reasoning": "[MOCK] Overlapping attribute/domain without temporal marker.",
+      "latency_ms": 0.257,
+      "input_tokens": 218,
+      "output_tokens": 11,
+      "raw_response": "{\"label\": \"contradiction\", \"target_memory_index\": 0, \"reasoning\": \"[MOCK] Overlapping attribute/domain without temporal marker.\"}",
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_con_03",
+      "system_name": "system_c_validator",
+      "label": "contradiction",
+      "action": "FLAG_CONFLICT",
+      "target_memory_index": 0,
+      "reasoning": "[MOCK] Overlapping attribute/domain without temporal marker.",
+      "latency_ms": 0.197,
+      "input_tokens": 218,
+      "output_tokens": 11,
+      "raw_response": "{\"label\": \"contradiction\", \"target_memory_index\": 0, \"reasoning\": \"[MOCK] Overlapping attribute/domain without temporal marker.\"}",
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_unr_01",
+      "system_name": "system_c_validator",
+      "label": "unrelated",
+      "action": "ADD",
+      "target_memory_index": null,
+      "reasoning": "[MOCK] Different attribute from existing memories.",
+      "latency_ms": 0.236,
+      "input_tokens": 216,
+      "output_tokens": 11,
+      "raw_response": "{\"label\": \"unrelated\", \"target_memory_index\": null, \"reasoning\": \"[MOCK] Different attribute from existing memories.\"}",
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_unr_02",
+      "system_name": "system_c_validator",
+      "label": "unrelated",
+      "action": "ADD",
+      "target_memory_index": null,
+      "reasoning": "[MOCK] Different attribute from existing memories.",
+      "latency_ms": 0.217,
+      "input_tokens": 221,
+      "output_tokens": 11,
+      "raw_response": "{\"label\": \"unrelated\", \"target_memory_index\": null, \"reasoning\": \"[MOCK] Different attribute from existing memories.\"}",
+      "parse_fallback_used": false
+    },
+    {
+      "case_id": "gold_unr_03",
+      "system_name": "system_c_validator",
+      "label": "unrelated",
+      "action": "ADD",
+      "target_memory_index": null,
+      "reasoning": "[MOCK] Different attribute from existing memories.",
+      "latency_ms": 0.243,
+      "input_tokens": 217,
+      "output_tokens": 11,
+      "raw_response": "{\"label\": \"unrelated\", \"target_memory_index\": null, \"reasoning\": \"[MOCK] Different attribute from existing memories.\"}",
+      "parse_fallback_used": false
+    }
+  ]
+}
