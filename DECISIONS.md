@@ -1,0 +1,10 @@
+# Architectural & Research Decisions
+
+This log records autonomous design choices made where specifications allowed multiple options.
+
+1. **Repository root**: Placed project files directly inside the existing `memval-research/` workspace root rather than a nested `memval/` subdirectory, matching the pre-initialized `.git`, `.venv`, `.env.example`, `.gitignore`, and `README.md`.
+2. **Packaging & imports**: Provided both `requirements.txt` and `pyproject.toml` using a `src/memval` layout (`pythonpath = ["src"]` in pytest config, plus editable install) so scripts work cleanly as `python -m memval...` and `pytest` resolves `memval` without path hacks.
+3. **LLM HTTP transport**: Used `httpx` in `llm_client.py` rather than heavy provider-specific SDKs so OpenAI-compatible, Gemini, and `mock` modes share a single lightweight retry/logging wrapper with minimal dependency footprint.
+4. **System B target prediction & action mapping**: When `max(cosine_similarity) >= threshold` (default `0.6`), System B predicts `label="update"`, `action="REPLACE"`, and `target_memory_index` set to the `argmax` memory index; otherwise it predicts `label="unrelated"`, `action="ADD"`, and `target_memory_index=None`. When `existing_memories` is empty, it immediately predicts `unrelated` / `ADD`.
+5. **False-conflict rate metric**: Defined `false_conflict_rate` in the evaluation harness as the proportion of non-contradiction gold cases (`duplicate`, `update`, `unrelated`) that a system erroneously flags as `contradiction` (i.e., `FP_contradiction / N_non_contradiction`, or `0.0` if there are no non-contradiction cases). Also reported `contradiction` precision/recall and full 4x4 confusion matrix.
+6. **System C deterministic mock behavior**: In `LLM_PROVIDER=mock`, `llm_client.py` returns deterministic, valid JSON responses for validator prompts using transparent heuristic markers (temporal markers, negation/conflict cues, token overlap) so tests and offline harness runs exercise the full JSON-parsing and evaluation pipeline without claiming real LLM accuracy.

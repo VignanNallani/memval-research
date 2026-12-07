@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 .env
 *.log
+logs/
 .DS_Store
 .vscode/
 .idea/
