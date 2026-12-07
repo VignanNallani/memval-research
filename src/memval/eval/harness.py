@@ -5,7 +5,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import re
+import sys
+import tempfile
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol, Sequence
@@ -19,6 +24,7 @@ from memval.schema import (
     Case,
     Prediction,
     load_cases,
+    validate_dataset,
     validate_prediction_against_case,
 )
 from memval.systems.baseline_fixed_rule import FixedRuleBaseline
@@ -27,6 +33,13 @@ from memval.systems.validator_llm import (
     VALIDATOR_PROMPT_VERSION,
     LLMValidator,
 )
+
+_SYSTEM_NAMES_BY_KEY: dict[str, str] = {
+    "B": FixedRuleBaseline.name,
+    "C": LLMValidator.name,
+}
+
+_INVALID_PREFIX_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
 class EvaluationIntegrityError(ValueError):
@@ -50,6 +63,27 @@ class MemorySystem(Protocol):
         """Return a Prediction for a single Case."""
 
 
+def generate_default_prefix() -> str:
+    """Generate a collision-resistant UTC experiment prefix with microsecond resolution."""
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
+    return f"exp_{ts}_{uuid.uuid4().hex[:6]}"
+
+
+def validate_experiment_prefix(prefix: str) -> str:
+    """Validate that an experiment prefix is a safe single filename component."""
+    if not isinstance(prefix, str) or not prefix or not prefix.strip():
+        raise ValueError("Experiment prefix must be a non-empty string")
+    if prefix != prefix.strip():
+        raise ValueError("Experiment prefix must not have leading or trailing whitespace")
+    if prefix in {".", ".."} or ".." in prefix:
+        raise ValueError(f"Invalid experiment prefix '{prefix}': path traversal is not allowed")
+    if _INVALID_PREFIX_CHARS_RE.search(prefix) or Path(prefix).name != prefix:
+        raise ValueError(
+            f"Invalid experiment prefix '{prefix}': must not contain path separators or invalid filename characters"
+        )
+    return prefix
+
+
 def compute_file_sha256(path: str | Path) -> str:
     """Compute deterministic SHA-256 hex digest of a file."""
     digest = hashlib.sha256()
@@ -70,14 +104,21 @@ def classify_dataset_verification(cases: Sequence[Case]) -> tuple[str, bool, int
     return "mixed_exploratory", False, verified_count, unverified_count
 
 
+def _validate_cases_for_eval(cases: Sequence[Case]) -> None:
+    """Validate dataset integrity for evaluation, wrapping failures as EvaluationIntegrityError."""
+    try:
+        validate_dataset(cases)
+    except ValueError as exc:
+        raise EvaluationIntegrityError(str(exc)) from exc
+
+
 def validate_predictions(cases: Sequence[Case], predictions: Sequence[Prediction]) -> None:
-    """Verify prediction count, ID alignment, label/action consistency, and target bounds."""
+    """Verify dataset integrity, prediction count, ID alignment, label/action consistency, and bounds."""
+    _validate_cases_for_eval(cases)
     if len(cases) != len(predictions):
         raise EvaluationIntegrityError(
             f"Mismatched lengths: {len(cases)} cases vs {len(predictions)} predictions"
         )
-    if not cases:
-        raise EvaluationIntegrityError("Cannot evaluate an empty dataset")
 
     for case, pred in zip(cases, predictions):
         try:
@@ -227,6 +268,31 @@ def _build_metadata(
     }
 
 
+def _make_validation_failure_prediction(
+    case: Case,
+    system_name: str,
+    error: str,
+    pred: Prediction | None = None,
+    latency_ms: float = 0.0,
+) -> Prediction:
+    """Create an explicit validation_failed Prediction without inventing a classification label."""
+    return Prediction(
+        case_id=case.id,
+        system_name=(pred.system_name if pred is not None and pred.system_name else system_name),
+        status="validation_failed",
+        label=None,
+        action=None,
+        target_memory_index=None,
+        reasoning="",
+        error=error,
+        latency_ms=pred.latency_ms if pred is not None else latency_ms,
+        input_tokens=pred.input_tokens if pred is not None else 0,
+        output_tokens=pred.output_tokens if pred is not None else 0,
+        raw_response=pred.raw_response if pred is not None else None,
+        parse_fallback_used=pred.parse_fallback_used if pred is not None else False,
+    )
+
+
 def evaluate_system(
     system: MemorySystem,
     cases: Sequence[Case],
@@ -235,9 +301,8 @@ def evaluate_system(
     fail_on_incomplete: bool = False,
     dataset_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Run a system across all cases independently, preserve failures, and compute metrics."""
-    if not cases:
-        raise EvaluationIntegrityError("Cannot evaluate an empty dataset")
+    """Run a system across all cases independently, validating each prediction immediately."""
+    _validate_cases_for_eval(cases)
 
     system_name = getattr(system, "name", type(system).__name__)
     predictions: list[Prediction] = []
@@ -247,24 +312,68 @@ def evaluate_system(
             pred = system.predict(case)
         except Exception as exc:
             elapsed_ms = round((time.perf_counter() - start) * 1000.0, 3)
-            pred = Prediction(
-                case_id=case.id,
-                system_name=system_name,
-                status="execution_failed",
-                label=None,
-                action=None,
-                target_memory_index=None,
-                reasoning="",
-                error=f"{type(exc).__name__}: {exc}",
-                latency_ms=elapsed_ms,
-                input_tokens=0,
-                output_tokens=0,
-                raw_response=None,
-                parse_fallback_used=False,
+            predictions.append(
+                Prediction(
+                    case_id=case.id,
+                    system_name=system_name,
+                    status="execution_failed",
+                    label=None,
+                    action=None,
+                    target_memory_index=None,
+                    reasoning="",
+                    error=f"{type(exc).__name__}: {exc}",
+                    latency_ms=elapsed_ms,
+                    input_tokens=0,
+                    output_tokens=0,
+                    raw_response=None,
+                    parse_fallback_used=False,
+                )
             )
-        predictions.append(pred)
+            continue
 
-    validate_predictions(cases, predictions)
+        if not isinstance(pred, Prediction):
+            elapsed_ms = round((time.perf_counter() - start) * 1000.0, 3)
+            predictions.append(
+                _make_validation_failure_prediction(
+                    case=case,
+                    system_name=system_name,
+                    error=f"System returned {type(pred).__name__}, expected Prediction",
+                    latency_ms=elapsed_ms,
+                )
+            )
+            continue
+
+        if pred.status != "ok":
+            if pred.case_id != case.id:
+                predictions.append(
+                    _make_validation_failure_prediction(
+                        case=case,
+                        system_name=system_name,
+                        error=(
+                            f"Prediction case_id '{pred.case_id}' does not match "
+                            f"case id '{case.id}'"
+                        ),
+                        pred=pred,
+                    )
+                )
+            else:
+                predictions.append(pred)
+            continue
+
+        try:
+            validate_prediction_against_case(case, pred)
+        except ValueError as exc:
+            predictions.append(
+                _make_validation_failure_prediction(
+                    case=case,
+                    system_name=system_name,
+                    error=str(exc),
+                    pred=pred,
+                )
+            )
+            continue
+
+        predictions.append(pred)
 
     failures = [p for p in predictions if p.status != "ok" or p.label is None or p.action is None]
     validation_failure_count = sum(1 for p in failures if p.status == "validation_failed")
@@ -401,13 +510,115 @@ def format_summary_table(results: Sequence[dict[str, Any]]) -> str:
 
 
 def _write_json_no_overwrite(path: Path, payload: Any) -> None:
-    """Write JSON atomically using exclusive creation to prevent silent overwrites."""
+    """Write JSON to a staged temp file, fsync, and commit atomically without overwriting.
+
+    Serializes the payload before creating any file, writes and fsyncs to a same-directory
+    temporary file so partial output never appears at `path`, and commits via `os.link`
+    (falling back to `os.rename` on Windows if hard-linking is disallowed by OS policy),
+    preserving no-overwrite guarantees by raising `FileExistsError` if `path` exists.
+    """
+    serialized = json.dumps(payload, indent=2)
     if path.exists():
         raise FileExistsError(
             f"Refusing to overwrite existing result file '{path}'. Use a unique prefix."
         )
-    with path.open("x", encoding="utf-8") as handle:
-        json.dump(payload, handle, indent=2)
+
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.stem}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_path = Path(tmp_file.name)
+            tmp_file.write(serialized)
+            tmp_file.flush()
+            os.fsync(tmp_file.fileno())
+
+        try:
+            os.link(tmp_path, path)
+        except FileExistsError:
+            raise
+        except OSError:
+            if sys.platform == "win32":
+                # On Windows, os.rename (MoveFileExW without REPLACE_EXISTING) fails with
+                # FileExistsError if `path` already exists while staying atomic on the same volume.
+                os.rename(tmp_path, path)
+            else:
+                if path.exists():
+                    raise FileExistsError(
+                        f"Refusing to overwrite existing result file '{path}'. Use a unique prefix."
+                    )
+                os.replace(tmp_path, path)
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink()
+
+
+def _validate_harness_inputs(
+    dataset_paths: Sequence[str | Path],
+    system_keys: Sequence[str],
+    out_path: Path,
+    resolved_prefix: str,
+) -> tuple[list[str], list[tuple[Path, str, list[Case]]]]:
+    """Validate configuration, datasets, and planned output paths before running any system."""
+    if not dataset_paths:
+        raise ValueError("dataset_paths cannot be empty")
+    if not system_keys:
+        raise ValueError("system_keys cannot be empty")
+
+    validate_experiment_prefix(resolved_prefix)
+
+    normalized_keys: list[str] = []
+    seen_keys: set[str] = set()
+    for key in system_keys:
+        norm = key.strip().upper()
+        if norm not in _SYSTEM_NAMES_BY_KEY:
+            raise ValueError(f"Unsupported system key '{key}'. Supported keys: B, C.")
+        if norm in seen_keys:
+            raise ValueError(f"Duplicate system key '{norm}' in system_keys")
+        seen_keys.add(norm)
+        normalized_keys.append(norm)
+
+    loaded_datasets: list[tuple[Path, str, list[Case]]] = []
+    for ds_path in dataset_paths:
+        path_obj = Path(ds_path)
+        cases = load_cases(path_obj)
+        _validate_cases_for_eval(cases)
+        loaded_datasets.append((path_obj, path_obj.stem, cases))
+
+    summary_path = out_path / f"{resolved_prefix}_summary.json"
+    planned_paths: list[Path] = [
+        out_path / f"{resolved_prefix}_{ds_stem}_{_SYSTEM_NAMES_BY_KEY[key]}.json"
+        for _, ds_stem, _ in loaded_datasets
+        for key in normalized_keys
+    ]
+    planned_paths.append(summary_path)
+
+    seen_targets: set[Path] = set()
+    collisions: list[str] = []
+    for target in planned_paths:
+        resolved_target = target.resolve()
+        if resolved_target in seen_targets:
+            collisions.append(str(target))
+        seen_targets.add(resolved_target)
+    if collisions:
+        raise ValueError(
+            "Planned output path collision detected (e.g., duplicate dataset stem): "
+            f"{', '.join(collisions)}"
+        )
+
+    existing = [str(p) for p in planned_paths if p.exists()]
+    if existing:
+        raise FileExistsError(
+            f"Refusing to overwrite existing result file(s): {', '.join(existing)}. "
+            "Specify a unique experiment prefix."
+        )
+
+    return normalized_keys, loaded_datasets
 
 
 def run_harness(
@@ -419,21 +630,22 @@ def run_harness(
     fail_on_incomplete: bool = False,
 ) -> list[dict[str, Any]]:
     """Run requested systems over requested datasets and persist JSON artifacts without overwriting."""
-    resolved_prefix = (
-        prefix
-        if prefix is not None
-        else f"exp_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
-    )
-    if not resolved_prefix.strip():
-        raise ValueError("Experiment prefix must be non-empty")
-
+    resolved_prefix = prefix if prefix is not None else generate_default_prefix()
     out_path = Path(out_dir)
+
+    # Validate configuration, datasets, and output paths before instantiating or invoking any system.
+    normalized_keys, loaded_datasets = _validate_harness_inputs(
+        dataset_paths=dataset_paths,
+        system_keys=system_keys,
+        out_path=out_path,
+        resolved_prefix=resolved_prefix,
+    )
+
     out_path.mkdir(parents=True, exist_ok=True)
 
-    llm_client = LLMClient()
+    llm_client = LLMClient() if "C" in normalized_keys else None
     systems: list[tuple[MemorySystem, dict[str, Any]]] = []
-    for key in system_keys:
-        norm = key.strip().upper()
+    for norm in normalized_keys:
         if norm == "B":
             systems.append(
                 (
@@ -450,6 +662,7 @@ def run_harness(
                 )
             )
         elif norm == "C":
+            assert llm_client is not None
             systems.append(
                 (
                     LLMValidator(llm_client=llm_client),
@@ -464,31 +677,12 @@ def run_harness(
                     },
                 )
             )
-        else:
-            raise ValueError(f"Unsupported system key '{key}'. Supported keys: B, C.")
 
-    # Pre-check all output paths before executing any system calls
     summary_path = out_path / f"{resolved_prefix}_summary.json"
-    planned_paths = [
-        out_path / f"{resolved_prefix}_{Path(ds_path).stem}_{system.name}.json"
-        for ds_path in dataset_paths
-        for system, _ in systems
-    ]
-    planned_paths.append(summary_path)
-    existing = [str(p) for p in planned_paths if p.exists()]
-    if existing:
-        raise FileExistsError(
-            f"Refusing to overwrite existing result file(s): {', '.join(existing)}. "
-            "Specify a unique experiment prefix."
-        )
-
     all_results: list[dict[str, Any]] = []
     pending_integrity_error: EvaluationIntegrityError | None = None
 
-    for ds_path in dataset_paths:
-        path_obj = Path(ds_path)
-        cases = load_cases(path_obj)
-        ds_stem = path_obj.stem
+    for path_obj, ds_stem, cases in loaded_datasets:
         for system, mode_info in systems:
             file_path = out_path / f"{resolved_prefix}_{ds_stem}_{system.name}.json"
             try:
@@ -556,7 +750,7 @@ def main() -> None:
     parser.add_argument(
         "--prefix",
         default=None,
-        help="Unique result filename prefix (defaults to UTC timestamp exp_YYYYMMDDTHHMMSSZ).",
+        help="Unique result filename prefix (defaults to collision-resistant UTC timestamp).",
     )
     parser.add_argument("--threshold", type=float, default=0.6, help="System B threshold.")
     parser.add_argument(

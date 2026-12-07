@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from memval.eval.harness import (
     EvaluationIntegrityError,
@@ -11,10 +12,13 @@ from memval.eval.harness import (
     compute_metrics,
     evaluate_system,
     format_summary_table,
+    generate_default_prefix,
     run_harness,
+    validate_experiment_prefix,
 )
 from memval.llm_client import LLMClient
-from memval.schema import LABEL_TO_ACTION, Case, MemoryLabel, Prediction, save_cases
+from memval.schema import LABEL_TO_ACTION, Case, MemoryLabel, Prediction, save_cases, validate_dataset
+from memval.systems.baseline_fixed_rule import FixedRuleBaseline
 from memval.systems.validator_llm import (
     VALIDATOR_PROMPT_SHA256,
     VALIDATOR_PROMPT_VERSION,
@@ -347,3 +351,219 @@ def test_evaluate_system_and_format_table() -> None:
     table = format_summary_table([res])
     assert "echo_unrelated" in table
     assert "toy" in table
+
+
+def test_evaluate_system_records_invalid_target_index_and_continues() -> None:
+    class BadTargetThenValidSystem:
+        name = "bad_target_sys"
+
+        def predict(self, case: Case) -> Prediction:
+            if case.id == "c1":
+                return Prediction(
+                    case_id="c1",
+                    system_name=self.name,
+                    label="update",
+                    action="REPLACE",
+                    target_memory_index=5,  # out of bounds for 1 existing memory
+                    reasoning="Bad target",
+                )
+            return _make_pred(case.id, "unrelated")
+
+    cases = [_make_case("c1", "update"), _make_case("c2", "unrelated")]
+    res = evaluate_system(BadTargetThenValidSystem(), cases, dataset_name="oob_ds")
+
+    assert res["status"] == "incomplete"
+    assert res["evaluation_complete"] is False
+    assert res["metrics"] is None
+    assert res["validation_failure_count"] == 1
+    assert res["execution_failure_count"] == 0
+    assert res["valid_cases"] == 1
+
+    p0, p1 = res["predictions"]
+    assert p0["case_id"] == "c1"
+    assert p0["system_name"] == "bad_target_sys"
+    assert p0["status"] == "validation_failed"
+    assert p0["label"] is None
+    assert p0["action"] is None
+    assert p0["target_memory_index"] is None
+    assert "out of bounds" in p0["error"]
+
+    assert p1["case_id"] == "c2"
+    assert p1["status"] == "ok"
+    assert p1["label"] == "unrelated"
+
+
+def test_evaluate_system_records_wrong_prediction_case_id_and_continues() -> None:
+    class WrongIdThenValidSystem:
+        name = "wrong_id_sys"
+
+        def predict(self, case: Case) -> Prediction:
+            if case.id == "c1":
+                return _make_pred("wrong_case_id", "duplicate")
+            return _make_pred(case.id, "duplicate")
+
+    cases = [_make_case("c1", "duplicate"), _make_case("c2", "duplicate")]
+    res = evaluate_system(WrongIdThenValidSystem(), cases, dataset_name="id_ds")
+
+    assert res["status"] == "incomplete"
+    assert res["evaluation_complete"] is False
+    assert res["metrics"] is None
+    assert res["validation_failure_count"] == 1
+    assert res["execution_failure_count"] == 0
+    assert res["predictions"][0]["case_id"] == "c1"
+    assert res["predictions"][0]["status"] == "validation_failed"
+    assert res["predictions"][0]["label"] is None
+    assert res["predictions"][0]["action"] is None
+    assert "does not match case id" in res["predictions"][0]["error"]
+    assert res["predictions"][1]["status"] == "ok"
+    assert res["predictions"][1]["label"] == "duplicate"
+
+
+def test_dataset_integrity_rejects_duplicates_empty_and_whitespace() -> None:
+    with pytest.raises(ValidationError, match="id cannot be empty or whitespace-only"):
+        Case(
+            id="   ",
+            existing_memories=[],
+            new_statement="I play tennis.",
+            label="unrelated",
+            source="manual",
+            verified=True,
+        )
+
+    with pytest.raises(ValidationError, match="new_statement cannot be empty or whitespace-only"):
+        Case(
+            id="c_ws_stmt",
+            existing_memories=[],
+            new_statement="  \t\n ",
+            label="unrelated",
+            source="manual",
+            verified=True,
+        )
+
+    with pytest.raises(ValidationError, match="existing_memories\\[0\\] cannot be empty or whitespace-only"):
+        Case(
+            id="c_ws_mem",
+            existing_memories=["   "],
+            new_statement="I play tennis.",
+            label="unrelated",
+            source="manual",
+            verified=True,
+        )
+
+    with pytest.raises(ValueError, match="Dataset cannot be empty"):
+        validate_dataset([])
+
+    dup_cases = [_make_case("dup_id", "unrelated"), _make_case("dup_id", "duplicate")]
+    with pytest.raises(ValueError, match="Duplicate case ID"):
+        validate_dataset(dup_cases)
+
+    class DummySys:
+        name = "dummy"
+
+        def predict(self, case: Case) -> Prediction:
+            return _make_pred(case.id, "unrelated")
+
+    with pytest.raises(EvaluationIntegrityError, match="Dataset cannot be empty"):
+        evaluate_system(DummySys(), [], dataset_name="empty_ds")
+
+    with pytest.raises(EvaluationIntegrityError, match="Duplicate case ID"):
+        evaluate_system(DummySys(), dup_cases, dataset_name="dup_ds")
+
+
+def test_run_harness_rejects_invalid_configs_before_any_system_execution(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    call_counter = {"llm": 0, "baseline": 0}
+
+    def fail_if_called_llm(self, **_kwargs):
+        call_counter["llm"] += 1
+        raise AssertionError("LLMClient.complete should not be called during failed preflight")
+
+    def fail_if_called_baseline(self, _case):
+        call_counter["baseline"] += 1
+        raise AssertionError("FixedRuleBaseline.predict should not be called during failed preflight")
+
+    monkeypatch.setattr(LLMClient, "complete", fail_if_called_llm)
+    monkeypatch.setattr(FixedRuleBaseline, "predict", fail_if_called_baseline)
+
+    ds_a = tmp_path / "dir_a" / "shared.jsonl"
+    ds_b = tmp_path / "dir_b" / "shared.jsonl"
+    save_cases([_make_case("c1", "unrelated")], ds_a)
+    save_cases([_make_case("c2", "unrelated")], ds_b)
+    out_dir = tmp_path / "results"
+
+    # Empty datasets
+    with pytest.raises(ValueError, match="dataset_paths cannot be empty"):
+        run_harness([], ["C"], out_dir=out_dir, prefix="p1")
+
+    # Empty systems
+    with pytest.raises(ValueError, match="system_keys cannot be empty"):
+        run_harness([ds_a], [], out_dir=out_dir, prefix="p2")
+
+    # Duplicate system keys (case/whitespace normalized)
+    with pytest.raises(ValueError, match="Duplicate system key"):
+        run_harness([ds_a], ["c", " C "], out_dir=out_dir, prefix="p3")
+
+    # Duplicate dataset stems
+    with pytest.raises(ValueError, match="Planned output path collision"):
+        run_harness([ds_a, ds_b], ["B", "C"], out_dir=out_dir, prefix="p4")
+
+    # Existing output file collision checked before execution
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "existing_shared_system_c_validator.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(FileExistsError, match="Refusing to overwrite"):
+        run_harness([ds_a], ["C"], out_dir=out_dir, prefix="existing")
+
+    # Invalid dataset (duplicate case IDs) rejected before execution
+    dup_ds = tmp_path / "dup.jsonl"
+    save_cases([_make_case("same", "unrelated"), _make_case("same", "duplicate")], dup_ds)
+    with pytest.raises(EvaluationIntegrityError, match="Duplicate case ID"):
+        run_harness([dup_ds], ["C"], out_dir=out_dir, prefix="p_dup")
+
+    assert call_counter["llm"] == 0
+    assert call_counter["baseline"] == 0
+
+
+@pytest.mark.parametrize(
+    "bad_prefix",
+    [
+        "",
+        "   ",
+        " lead",
+        "trail ",
+        ".",
+        "..",
+        "../escape",
+        "sub/dir",
+        "sub\\dir",
+        "bad:name",
+        "bad*name",
+        "bad?name",
+    ],
+)
+def test_invalid_experiment_prefixes_rejected(bad_prefix: str, tmp_path: Path) -> None:
+    ds_path = tmp_path / "ds.jsonl"
+    save_cases([_make_case("c1", "unrelated")], ds_path)
+
+    with pytest.raises(ValueError):
+        validate_experiment_prefix(bad_prefix)
+
+    with pytest.raises(ValueError):
+        run_harness([ds_path], ["C"], out_dir=tmp_path / "results", prefix=bad_prefix)
+
+
+def test_default_prefix_is_collision_resistant_and_explicit_prefix_preserved(tmp_path: Path) -> None:
+    p1 = generate_default_prefix()
+    p2 = generate_default_prefix()
+    assert p1 != p2
+    assert p1.startswith("exp_")
+    validate_experiment_prefix(p1)
+    validate_experiment_prefix(p2)
+
+    ds_path = tmp_path / "ds.jsonl"
+    save_cases([_make_case("c1", "unrelated")], ds_path)
+    out_dir = tmp_path / "results"
+    run_harness([ds_path], ["C"], out_dir=out_dir, prefix="explicit_tag_v1")
+    assert (out_dir / "explicit_tag_v1_ds_system_c_validator.json").exists()
+    assert (out_dir / "explicit_tag_v1_summary.json").exists()

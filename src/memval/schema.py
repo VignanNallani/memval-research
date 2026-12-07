@@ -62,6 +62,16 @@ class Case(BaseModel):
     @model_validator(mode="after")
     def _validate_action_and_target(self) -> Case:
         expected_action = LABEL_TO_ACTION[self.label]
+        if not self.id.strip():
+            raise ValueError("id cannot be empty or whitespace-only")
+        if not self.new_statement.strip():
+            raise ValueError("new_statement cannot be empty or whitespace-only")
+        for idx, mem in enumerate(self.existing_memories):
+            if not mem.strip():
+                raise ValueError(
+                    f"existing_memories[{idx}] cannot be empty or whitespace-only"
+                )
+
         if self.gold_action is None:
             self.gold_action = expected_action
         elif self.gold_action != expected_action:
@@ -197,6 +207,20 @@ def validate_prediction_against_case(case: Case, prediction: Prediction) -> None
             f"Prediction target_memory_index {prediction.target_memory_index} out of bounds for "
             f"case '{case.id}' with {num_memories} existing memories"
         )
+
+
+def validate_dataset(cases: Sequence[Case]) -> None:
+    """Reject empty datasets and duplicate case IDs."""
+    if not cases:
+        raise ValueError("Dataset cannot be empty")
+    seen_ids: set[str] = set()
+    duplicates: list[str] = []
+    for case in cases:
+        if case.id in seen_ids and case.id not in duplicates:
+            duplicates.append(case.id)
+        seen_ids.add(case.id)
+    if duplicates:
+        raise ValueError(f"Duplicate case ID(s) found in dataset: {', '.join(duplicates)}")
 
 
 def load_cases(path: str | Path) -> list[Case]:
