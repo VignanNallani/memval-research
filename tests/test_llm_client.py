@@ -66,3 +66,79 @@ def test_non_mock_requires_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     with pytest.raises(ValueError, match="LLM_API_KEY is required"):
         LLMClient(provider="openai", api_key="")
+
+
+def test_gemini_sends_api_key_in_header_not_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict = {}
+
+    class FakeResponse:
+        def raise_for_status(self) -> None:
+            pass
+
+        def json(self) -> dict:
+            return {
+                "candidates": [
+                    {"content": {"parts": [{"text": '{"label":"unrelated"}'}]}}
+                ],
+                "usageMetadata": {
+                    "promptTokenCount": 12,
+                    "candidatesTokenCount": 4,
+                },
+            }
+
+    class FakeClient:
+        def __init__(self, timeout: float) -> None:
+            captured["timeout"] = timeout
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            pass
+
+        def post(self, url: str, headers: dict, json: dict) -> FakeResponse:
+            captured["url"] = url
+            captured["headers"] = headers
+            captured["payload"] = json
+            return FakeResponse()
+
+    monkeypatch.setattr("memval.llm_client.httpx.Client", FakeClient)
+
+    secret = "test-gemini-secret"
+    client = LLMClient(
+        provider="gemini",
+        model="gemini-2.5-flash",
+        api_key=secret,
+    )
+    response = client._call_gemini("system", "user", 0.0, True)
+
+    assert secret not in captured["url"]
+    assert captured["headers"]["x-goog-api-key"] == secret
+    assert captured["payload"]["generationConfig"]["responseMimeType"] == "application/json"
+    assert response[0] == '{"label":"unrelated"}'
+    assert response[1:] == (12, 4)
+
+
+def test_api_key_is_redacted_from_error_telemetry(tmp_path: Path) -> None:
+    secret = "test-secret-that-must-not-be-logged"
+
+    def failing_mock(_system: str, _user: str) -> str:
+        raise RuntimeError(f"simulated failure containing {secret}")
+
+    log_file = tmp_path / "redaction.jsonl"
+    client = LLMClient(
+        provider="mock",
+        api_key=secret,
+        log_path=log_file,
+        max_retries=1,
+        mock_fn=failing_mock,
+    )
+
+    with pytest.raises(RuntimeError):
+        client.complete("system", "user")
+
+    log_text = log_file.read_text(encoding="utf-8")
+    assert secret not in log_text
+    assert "[REDACTED]" in log_text

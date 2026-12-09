@@ -88,6 +88,13 @@ def _estimate_tokens(text: str) -> int:
     return max(1, len(text.split()))
 
 
+def _redact_secret(message: str, secret: str) -> str:
+    """Remove a configured API key from text before writing telemetry."""
+    if secret:
+        return message.replace(secret, "[REDACTED]")
+    return message
+
+
 def _tokenize_content(text: str) -> set[str]:
     tokens = re.findall(r"[a-z0-9]+", text.lower())
     return {t for t in tokens if t not in STOPWORDS}
@@ -278,7 +285,7 @@ class LLMClient:
                     output_tokens=0,
                     status="error",
                     attempt=attempt,
-                    error=str(exc),
+                    error=_redact_secret(str(exc), self.api_key),
                 )
                 if attempt < self.max_retries:
                     time.sleep(self.retry_delay * (2 ** (attempt - 1)))
@@ -374,7 +381,7 @@ class LLMClient:
         model = self.model or "gemini-2.0-flash"
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model}:generateContent?key={self.api_key}"
+            f"{model}:generateContent"
         )
         gen_config: dict[str, Any] = {"temperature": temperature}
         if json_mode:
@@ -385,8 +392,12 @@ class LLMClient:
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
             "generationConfig": gen_config,
         }
+        headers = {
+            "x-goog-api-key": self.api_key,
+            "Content-Type": "application/json",
+        }
         with httpx.Client(timeout=self.timeout) as client:
-            resp = client.post(url, json=payload)
+            resp = client.post(url, headers=headers, json=payload)
             resp.raise_for_status()
             data = resp.json()
 

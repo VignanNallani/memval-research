@@ -322,15 +322,25 @@ def test_dataset_hash_is_deterministic_and_verification_statuses_are_distinct(tm
     )
 
     by_name = {r["dataset"]: r for r in results}
-    assert by_name["verified"]["metadata"]["dataset_verification_status"] == "verified_gold"
-    assert by_name["verified"]["metadata"]["is_gold_standard"] is True
+    assert (
+        by_name["verified"]["metadata"]["dataset_verification_status"]
+        == "all_marked_verified_flag"
+    )
+    assert by_name["verified"]["metadata"]["is_gold_standard"] is False
+    assert by_name["verified"]["metadata"]["all_cases_marked_verified"] is True
+    assert (
+        "not independent proof of human review"
+        in by_name["verified"]["metadata"]["verified_flag_note"]
+    )
     assert by_name["verified"]["metadata"]["dataset_sha256"] == compute_file_sha256(ds_verified)
 
-    assert by_name["unverified"]["metadata"]["dataset_verification_status"] == "unverified_exploratory"
+    assert by_name["unverified"]["metadata"]["dataset_verification_status"] == "all_unverified_flag"
     assert by_name["unverified"]["metadata"]["is_gold_standard"] is False
+    assert by_name["unverified"]["metadata"]["all_cases_marked_verified"] is False
 
-    assert by_name["mixed"]["metadata"]["dataset_verification_status"] == "mixed_exploratory"
+    assert by_name["mixed"]["metadata"]["dataset_verification_status"] == "mixed_verification_flags"
     assert by_name["mixed"]["metadata"]["is_gold_standard"] is False
+    assert by_name["mixed"]["metadata"]["all_cases_marked_verified"] is False
     assert by_name["mixed"]["metadata"]["verified_cases"] == 1
     assert by_name["mixed"]["metadata"]["unverified_cases"] == 1
     assert by_name["mixed"]["metadata"]["timestamp_utc"]

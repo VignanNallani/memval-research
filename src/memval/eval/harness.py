@@ -94,14 +94,15 @@ def compute_file_sha256(path: str | Path) -> str:
 
 
 def classify_dataset_verification(cases: Sequence[Case]) -> tuple[str, bool, int, int]:
-    """Classify dataset verification status without blending verified and exploratory claims."""
+    """Summarize Case.verified flags without claiming independent human review."""
     verified_count = sum(1 for c in cases if c.verified)
     unverified_count = len(cases) - verified_count
+
     if verified_count == len(cases):
-        return "verified_gold", True, verified_count, unverified_count
+        return "all_marked_verified_flag", True, verified_count, unverified_count
     if verified_count == 0:
-        return "unverified_exploratory", False, verified_count, unverified_count
-    return "mixed_exploratory", False, verified_count, unverified_count
+        return "all_unverified_flag", False, verified_count, unverified_count
+    return "mixed_verification_flags", False, verified_count, unverified_count
 
 
 def _validate_cases_for_eval(cases: Sequence[Case]) -> None:
@@ -247,7 +248,13 @@ def _build_metadata(
         "dataset_path": dataset_path_str,
         "dataset_sha256": dataset_sha256,
         "dataset_verification_status": ver_status,
-        "is_gold_standard": is_gold,
+        "is_gold_standard": False,
+        "all_cases_marked_verified": is_gold,
+        "verified_flag_note": (
+            "Case.verified=true reflects a dataset metadata flag only and is not "
+            "independent proof of human review. This run does not establish "
+            "independent gold-standard status."
+        ),
         "total_cases": len(cases),
         "verified_cases": verified_count,
         "unverified_cases": unverified_count,
